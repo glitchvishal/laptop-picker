@@ -1,12 +1,10 @@
 # Laptop picker
 
-A single-file HTML app that helps a first-time buyer in India pick a laptop from 40 listings.
+A single-file HTML laptop picker for first-time buyers in India. It helps them pick a laptop from 40 listings.
 
 ## How to run
 
-Open `laptop-picker.html` by double-clicking it. No server, no build, no install. The seller's data is embedded in the file, so it works offline.
-
-The Next.js files in this repo (`app/`, `package.json`, and so on) are leftover scaffolding from before the brief. They are not used. The deliverable is `laptop-picker.html`.
+Double-click `laptop-picker.html`. No server, no build, no install. The data is embedded in the file, so it works offline. `products.json` is the original seller export that the embedded data comes from.
 
 ## What it does
 
@@ -43,4 +41,6 @@ The Next.js files in this repo (`app/`, `package.json`, and so on) are leftover 
 
 ## What I would do next
 
-- Remove the unused Next.js scaffolding.
+- Test in Firefox and on a real phone.
+
+- Try the fit rules with real first-time buyers and adjust them.
