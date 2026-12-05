@@ -1,4 +1,20 @@
 <!DOCTYPE html>
+<!--
+  LAPTOP PICKER: helps a first-time buyer in India pick a laptop. One file, no server: double-click to open.
+
+  What it does: choose a budget and what you will use the laptop for. Laptops within budget are ranked by a few plain
+  rules, and each card says "Why it fits" and "Things to know". Tick up to 3 laptops to compare them side by side.
+
+  The data: the seller's 40-laptop export is embedded below in a <script type="application/json"> tag (fetch() does not
+  work on file://). normalize() cleans every row once, when the page loads:
+    - prices written as text ("₹54,990", "Rs 64,990") become numbers; a price of 0 becomes "Price not available"
+    - weights in grams become kg; screens in cm become inches; "1 year" becomes 12 months; "2023-08" becomes 2023
+    - ram, storage and weight hidden inside a nested "specs" object are read from there
+    - stock spellings ("yes", "Yes", "in_stock", "no", "unknown", null) become in / out / unknown
+    - anything missing stays null and is shown as "not listed" (we never guess)
+    - rows whose specs contradict each other (e.g. a non-Apple laptop with an Apple chip) are flagged, not hidden
+    - ratings from fewer than 50 reviews are marked "few reviews" and can never rank high or win a comparison
+-->
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -50,6 +66,7 @@
     /* Compare: the checkbox on each card, the sticky bar, and the comparison table */
     .compare-pick { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 44px; font-weight: 600; cursor: pointer; }
     .compare-pick input { width: 20px; height: 20px; }
+    .compare-pick input:focus-visible { outline: 3px solid #111; outline-offset: 2px; }
     .compare-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.4rem 1rem; padding: 0.6rem 1rem; background: white; border-top: 3px solid #1d4ed8; box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.15); }
     .compare-bar[hidden] { display: none; } /* otherwise "display: flex" above would beat the hidden attribute */
     .compare-bar p { margin: 0; font-weight: 600; }
@@ -171,7 +188,7 @@
 
     // Shows "not listed" instead of the word "null" when the seller left a value out
     function orNotListed(value, unit) {
-      return value === null ? "not listed" : value + (unit || "");
+      return value === null || value === undefined ? "not listed" : value + (unit || "");
     }
 
     // Anything from the data that goes into the page passes through this, so stray < or & can't break the HTML.
@@ -208,47 +225,52 @@
     function normalize(raw) {
       const specs = raw.specs || {}; // 4 rows hide ram/storage/weight inside "specs"
 
-      let weightKg = raw.weight_kg ?? specs.weight_kg ?? null; // ?? means "use the next one only if this is null"
+      // Every number goes through toNumber, so each field ends up as a real number or null: never text, never undefined
+      let weightKg = toNumber(raw.weight_kg ?? specs.weight_kg); // ?? means "use the next one only if this is null or missing"
       if (weightKg > 100) weightKg = weightKg / 1000; // 3 rows give grams (1850) instead of kg
 
       let screenIn = toNumber(raw.screen_in);
-      if (typeof raw.screen_in === "string" && raw.screen_in.includes("cm")) {
+      if (screenIn !== null && typeof raw.screen_in === "string" && raw.screen_in.includes("cm")) {
         screenIn = Math.round((screenIn / 2.54) * 10) / 10; // "39.6 cm" -> 15.6 inches
       }
 
       let warrantyMonths = toNumber(raw.warranty_months);
-      if (typeof raw.warranty_months === "string" && raw.warranty_months.includes("year")) {
+      if (warrantyMonths !== null && typeof raw.warranty_months === "string" && raw.warranty_months.includes("year")) {
         warrantyMonths = warrantyMonths * 12; // "1 year" -> 12 months
       }
 
       const price = toNumber(raw.price);
+      const reviewCount = toNumber(raw.review_count);
+      const os = raw.os || null;
+      const name = [raw.brand, raw.model].filter(Boolean).join(" ") || "Unnamed laptop";
 
+      // Text fields use "|| null", so a missing or empty value becomes null and the page says "not listed"
       return {
         id: raw.id,
-        name: raw.brand + " " + raw.model,
+        name: name,
         brand: raw.brand,
         price: price > 0 ? price : null, // a price of 0 means "unknown", not "free"
-        discountPct: raw.discount_pct, // only displayed; we can't tell if price already includes it, so never re-applied
-        ramGb: raw.ram_gb ?? specs.ram_gb ?? null,
-        storageGb: raw.storage_gb ?? specs.storage_gb ?? null,
+        discountPct: toNumber(raw.discount_pct), // only displayed; we can't tell if price already includes it, so never re-applied
+        ramGb: toNumber(raw.ram_gb ?? specs.ram_gb),
+        storageGb: toNumber(raw.storage_gb ?? specs.storage_gb),
         weightKg: weightKg,
-        batteryHrs: raw.battery_hrs, // stays null when missing; the page says "not listed"
+        batteryHrs: toNumber(raw.battery_hrs), // stays null when missing; the page says "not listed"
         screenIn: screenIn,
-        cpu: raw.cpu, // shown exactly as the seller wrote it, even "i5 12th gen"
-        gpu: raw.gpu,
-        os: raw.os === "Mac OS" ? "macOS" : raw.os, // two spellings of the same thing
-        noOs: raw.os.startsWith("DOS"), // "DOS (no OS)" means the buyer must buy Windows separately
-        ports: raw.ports,
-        backlit: raw.backlit_keyboard, // true / false / null (unknown)
-        rating: raw.rating,
-        reviewCount: raw.review_count,
-        fewReviews: raw.review_count < 50, // a 5.0 from 2 people shouldn't outrank a 4.5 from 600
+        cpu: raw.cpu || null, // shown exactly as the seller wrote it, even "i5 12th gen"
+        gpu: raw.gpu || null,
+        os: os === "Mac OS" ? "macOS" : os, // two spellings of the same thing
+        noOs: (os || "").startsWith("DOS"), // "DOS (no OS)" means the buyer must buy Windows separately
+        ports: raw.ports || null,
+        backlit: raw.backlit_keyboard ?? null, // true / false / null (unknown)
+        rating: toNumber(raw.rating),
+        reviewCount: reviewCount,
+        fewReviews: reviewCount === null || reviewCount < 50, // a 5.0 from 2 people shouldn't outrank a 4.5 from 600
         review: raw.review || null, // an empty string becomes null so the page can hide the line
         stock: cleanStock(raw.in_stock),
         warrantyMonths: warrantyMonths,
         releaseYear: toNumber(raw.release_year), // "2023-08" -> 2023, null stays null
-        seller: raw.seller,
-        colour: raw.colour,
+        seller: raw.seller || null,
+        colour: raw.colour || null,
         checkNotes: findInconsistencies(raw) // empty list = nothing looks wrong
       };
     }
@@ -299,6 +321,12 @@
     function storageText(gb) {
       if (gb === null) return "not listed";
       return gb >= 1024 ? gb / 1024 + " TB" : gb + " GB"; // 1024 GB reads better as 1 TB
+    }
+
+    // "★ 4.5 from 640 reviews"; leaves out whatever the seller didn't list
+    function ratingText(laptop) {
+      if (laptop.rating === null) return "Not rated";
+      return "★ " + laptop.rating + (laptop.reviewCount === null ? "" : " from " + laptop.reviewCount + " reviews");
     }
 
     function yesNo(value) {
@@ -401,13 +429,17 @@
         good(laptop) { return "Buyers rate it well (★" + laptop.rating + " from " + laptop.reviewCount + " reviews)"; }
       },
       {
-        check(laptop) { return !laptop.fewReviews && laptop.rating < 4 ? false : null; },
+        check(laptop) { return !laptop.fewReviews && laptop.rating !== null && laptop.rating < 4 ? false : null; }, // null < 4 is true in JavaScript, so we check for null first
         bad(laptop) { return "Buyers rate it lower than most (★" + laptop.rating + ")"; },
         penalty: 1
       },
       {
         check(laptop) { return laptop.fewReviews ? false : null; },
-        bad(laptop) { return "Only " + laptop.reviewCount + " reviews, so the rating is not reliable"; }
+        bad(laptop) {
+          return laptop.reviewCount === null
+            ? "The number of reviews is not listed, so the rating is not reliable"
+            : "Only " + laptop.reviewCount + " reviews, so the rating is not reliable";
+        }
       },
       {
         check(laptop) { return laptop.warrantyMonths >= 24 ? true : null; },
@@ -524,7 +556,7 @@
             </ul>
             ${laptop.review ? '<p class="review">What buyers say: “' + escapeHTML(laptop.review) + "”</p>" : ""}
             <dl>
-              ${detailRow("Buyer rating", "★ " + laptop.rating + " from " + laptop.reviewCount + " reviews")}
+              ${detailRow("Buyer rating", ratingText(laptop))}
               ${detailRow("Processor (CPU)", orNotListed(laptop.cpu))}
               ${detailRow("Graphics", orNotListed(laptop.gpu))}
               ${detailRow("Operating system", orNotListed(laptop.os))}
@@ -568,8 +600,9 @@
     }
 
     function windowsWords(laptop) {
-      if (laptop.os.startsWith("Windows")) return "Yes (" + laptop.os + ")";
       if (laptop.noOs) return "No: you must buy Windows yourself";
+      if (laptop.os === null) return "Not listed";
+      if (laptop.os.startsWith("Windows")) return "Yes (" + laptop.os + ")";
       return "No: it runs " + laptop.os + " instead";
     }
 
@@ -583,7 +616,7 @@
         tag: "Lightest", need: "you want the lightest to carry" },
       { label: "Battery", value: l => l.batteryHrs === null ? "Not listed" : l.batteryHrs + " hrs", number: l => l.batteryHrs, best: "high",
         tag: "Lasts longest", need: "battery life matters most" },
-      { label: "Rating", value: l => "★ " + l.rating + " (" + l.reviewCount + " reviews)" + (l.fewReviews ? "\nFew reviews" : ""),
+      { label: "Rating", value: l => ratingText(l) + (l.fewReviews ? "\nFew reviews" : ""),
         number: l => l.fewReviews ? null : l.rating, best: "high", // a rating from very few people can't win
         tag: "Best rated", need: "you want the best-rated" },
       { label: "Memory", value: l => memoryWords(l.ramGb), number: l => l.ramGb, best: "high",
@@ -701,10 +734,15 @@
     }
 
     function showNoResults() {
-      // The cheapest priced laptop tells us the smallest budget that would show something
-      const cheapest = Math.min(...laptops.filter(laptop => laptop.price !== null).map(laptop => laptop.price));
-      const nextBudget = BUDGETS.find(budget => budget >= cheapest);
       statusLine.textContent = "No laptops found.";
+      const prices = laptops.filter(laptop => laptop.price !== null).map(laptop => laptop.price);
+      if (prices.length === 0) { // nothing in the data has a price, so there is nothing to suggest
+        app.innerHTML = '<p class="message">None of the laptops has a listed price.</p>' + unpricedNote();
+        return;
+      }
+      // The cheapest priced laptop tells us the smallest budget that would show something
+      const cheapest = Math.min(...prices);
+      const nextBudget = BUDGETS.find(budget => budget >= cheapest) || BUDGETS[BUDGETS.length - 1]; // the biggest budget if none is big enough
       app.innerHTML =
         '<div class="message"><p>Nothing is listed for “' + budgetLabel(state.budget) + "”. The cheapest laptop is " +
         formatPrice(cheapest) + '.</p><button type="button" data-budget="' + nextBudget + '">Try ' +
@@ -787,6 +825,14 @@
       update();
     });
 
+    // Checkboxes normally only react to the Space key; this lets Enter tick a "Compare" box too
+    app.addEventListener("keydown", event => {
+      if (event.key === "Enter" && event.target.matches("[data-compare]")) {
+        event.preventDefault();
+        event.target.click();
+      }
+    });
+
     // Ticking or unticking a "Compare" checkbox
     app.addEventListener("change", event => {
       const box = event.target.closest("[data-compare]");
@@ -814,6 +860,8 @@
         state.compare = [];
         state.compareNotice = "";
         update();
+        const firstBox = app.querySelector("[data-compare]");
+        if (firstBox) firstBox.focus(); // the Clear button has just disappeared, so give keyboard focus a new home
       }
     });
 
