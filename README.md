@@ -39,10 +39,8 @@ The Next.js files in this repo (`app/`, `package.json`, and so on) are leftover 
 
 - Sorting options, a brand filter, saved choices and images.
 - A loading state, because the data is embedded and there is nothing to wait for.
-- Testing in Safari, Firefox and on a real phone. I tested in Chrome, including a 360px phone width and keyboard-only use.
+- Testing in Firefox and on a real phone. I tested in Chrome, including a 360px phone width and keyboard-only use.
 
 ## What I would do next
 
-- Skip a single broken row instead of failing the whole list.
-- Test on real devices and with real first-time buyers, then adjust the fit rules.
 - Remove the unused Next.js scaffolding.
