@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- This line makes the page use the phone's real width instead of a zoomed-out desktop view -->
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Laptop Picker</title>
+  <style>
+    /* Mobile first: the base styles are for a phone (one column, filters on top).
+       The single media query at the bottom of this block switches to two columns on wide screens. */
+    body { font-family: system-ui, sans-serif; margin: 0; padding: 1rem; color: #1a1a1a; background: #f6f7f9; line-height: 1.45; }
+    main { max-width: 40rem; margin: 0 auto; }
+    h1 { font-size: 1.5rem; margin: 0 0 1rem; }
+
+    /* Questions: each chip is a real radio button, so keyboard and screen readers work */
+    fieldset { border: 0; padding: 0; margin: 0 0 1.25rem; } /* the margin is the space between the two groups */
+    legend { font-weight: 700; font-size: 0.9rem; padding: 0; margin-bottom: 0.4rem; } /* a small heading above each group */
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; } /* chips are only as wide as their text and wrap onto the next line */
+    .chip { position: relative; }
+    .chip input { position: absolute; opacity: 0; } /* invisible, but still focusable and read out by screen readers */
+    .chip span { display: flex; align-items: center; box-sizing: border-box; min-height: 40px; padding: 6px 12px; font-size: 14px; border: 2px solid #6b7280; border-radius: 20px; background: white; cursor: pointer; } /* min-height keeps a 40px tap target */
+    .chip input:checked + span { background: #1d4ed8; border-color: #1d4ed8; color: white; }
+    .chip input:focus-visible + span { outline: 3px solid #111; outline-offset: 2px; }
+
+    /* Result cards */
+    .results { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.75rem; } /* a grid, so the wide layout can add columns */
+    .laptop-card { background: white; border-radius: 0.6rem; padding: 1rem; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); min-width: 0; }
+    .laptop-card h3 { margin: 0; font-size: 1.1rem; }
+    .price { font-size: 1.3rem; font-weight: 700; margin: 0.25rem 0; }
+    .muted { font-size: 0.85rem; font-weight: 400; color: #4b5563; }
+    .facts { list-style: none; padding: 0; margin: 0 0 0.5rem; display: grid; grid-template-columns: 1fr 1fr; gap: 0.25rem 1rem; }
+    .best { display: inline-block; background: #065f46; color: white; font-size: 0.8rem; font-weight: 700; padding: 0.15rem 0.7rem; border-radius: 1rem; margin: 0 0 0.4rem; }
+    .note { padding: 0.5rem 0.7rem; border-radius: 0.4rem; margin: 0.5rem 0; }
+    .note.good { background: #ecfdf5; color: #064e3b; }
+    .note.warning { background: #fef3c7; color: #78350f; }
+    .laptop-card:focus { outline: 3px solid #1d4ed8; }
+    .more { display: block; margin: 1rem auto; }
+    .review { font-style: italic; color: #374151; margin: 0.5rem 0; }
+    details { margin-top: 0.5rem; }
+    summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 600; color: #1d4ed8; }
+    dl { display: grid; grid-template-columns: auto 1fr; gap: 0.25rem 1rem; margin: 0.25rem 0 0; }
+    dt { color: #4b5563; }
+    dd { margin: 0; }
+
+    /* Start / no-results messages and the button inside them */
+    .message { background: white; border-radius: 0.6rem; padding: 1rem; }
+    button { min-height: 44px; padding: 0 1rem; border: 0; border-radius: 24px; background: #1d4ed8; color: white; font-size: 1rem; cursor: pointer; }
+    button:focus-visible, summary:focus-visible { outline: 3px solid #111; outline-offset: 2px; }
+
+    /* Page layout: one column by default, so on a phone the filters sit on top of the results */
+    .layout { display: grid; gap: 1rem; }
+
+    /* The only media query: over 768px we use two columns, filters on the left and results on the right */
+    @media (min-width: 769px) {
+      main { max-width: 72rem; }
+      .layout { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: start; } /* 1/3 and 2/3; "start" lets the left column stay short enough to stick */
+      .filters { position: sticky; top: 1rem; max-height: calc(100vh - 2rem); overflow-y: auto; padding: 0.4rem; } /* stays in view; scrolls by itself if the screen is short; the padding leaves room for the focus outline */
+      .results { grid-template-columns: repeat(2, minmax(0, 1fr)); } /* two cards per row */
+      .best-card { grid-column: 1 / -1; } /* the Best match card spans both columns */
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Find your laptop</h1>
+    <div class="layout"> <!-- a grid: two columns on wide screens, one column on phones -->
+      <form id="questions" class="filters"></form> <!-- the chips are built by renderQuestions() -->
+      <div>
+        <p id="status" role="status"></p> <!-- role="status" makes screen readers announce changes -->
+        <div id="app"></div>
+      </div>
+    </div>
+  </main>
+
+  <!-- The seller's export, embedded as-is (one laptop per line). type="application/json" stops the browser running it as code. -->
+  <script type="application/json" id="products-data">
+[
+{"id":1,"brand":"HP","model":"15s","price":42990,"ram_gb":8,"storage_gb":1024,"weight_kg":1.93,"battery_hrs":6,"rating":4.5,"review_count":120,"review":"Keys feel great for long typing","in_stock":"yes","cpu":"Intel Core i7-1255U","gpu":"Integrated","screen_in":15.6,"refresh_hz":120,"os":"DOS (no OS)","ports":"2x USB-A, HDMI","warranty_months":12,"release_year":2022,"seller":"Vijay Sales","discount_pct":10,"colour":"Midnight","backlit_keyboard":null,"sku":"HP-34402"},
+{"id":2,"brand":"HP","model":"Pavilion 14","price":58990,"ram_gb":8,"storage_gb":512,"weight_kg":1.29,"battery_hrs":null,"rating":4.1,"review_count":640,"review":"Fine for notes and browsing","in_stock":"yes","cpu":"Intel Core i5-1235U","gpu":"Integrated","screen_in":15.6,"refresh_hz":60,"os":"Windows 11 Home","ports":"2x USB-A, HDMI","warranty_months":12,"release_year":2024,"seller":"Flipkart","discount_pct":10,"colour":"Midnight","backlit_keyboard":null,"sku":"HP-90683"},
+{"id":3,"brand":"HP","model":"Pavilion x360","price":"₹54,990","ram_gb":16,"storage_gb":256,"weight_kg":2.12,"battery_hrs":6,"rating":4.6,"review_count":41,"review":"Bright screen, good outdoors","in_stock":"yes","cpu":"MediaTek Kompanio 520","gpu":"Integrated","screen_in":13.3,"refresh_hz":60,"os":"DOS (no OS)","ports":"2x USB-A, HDMI","warranty_months":12,"release_year":2021,"seller":"Croma","discount_pct":0,"colour":"Silver","backlit_keyboard":null,"sku":"HP-13942"},
+{"id":4,"brand":"HP","model":"Victus 15","price":58990,"ram_gb":16,"storage_gb":256,"weight_kg":2.28,"battery_hrs":5,"rating":4.3,"review_count":300,"review":"Nice screen","in_stock":"Yes","cpu":"Intel Core i5-12450H","gpu":"NVIDIA RTX 3050 4GB","screen_in":15.6,"refresh_hz":120,"os":"DOS (no OS)","ports":"1x USB-A, 2x USB-C, HDMI","warranty_months":"1 year","release_year":2022,"seller":"Brand store","discount_pct":5,"colour":"Black","backlit_keyboard":true,"sku":"HP-96828"},
+{"id":5,"brand":"Lenovo","model":"IdeaPad Slim 3","price":45990,"ram_gb":8,"storage_gb":256,"weight_kg":1850,"battery_hrs":7,"rating":3.8,"review_count":640,"review":"Keys feel great for long typing","in_stock":"yes","cpu":"Intel Core i5-1235U","gpu":"Integrated","screen_in":16,"refresh_hz":60,"os":"Windows 11 Pro","ports":"2x USB-A, HDMI","warranty_months":12,"release_year":2023,"seller":"Amazon.in","discount_pct":25,"colour":"Silver","backlit_keyboard":null,"sku":"LE-47885"},
+{"id":6,"brand":"Lenovo","model":"IdeaPad Slim 5","price":29990,"battery_hrs":8,"rating":4.2,"review_count":5100,"review":"Boots slow, otherwise fine","in_stock":"yes","specs":{"ram_gb":16,"storage_gb":256,"weight_kg":1.84},"cpu":"Intel Core i3-1215U","gpu":"Integrated","screen_in":13.3,"refresh_hz":60,"os":"Windows 11 Pro","ports":"2x USB-A, 1x USB-C, HDMI, 3.5mm","warranty_months":12,"release_year":2023,"seller":"Croma","discount_pct":0,"colour":"Midnight","backlit_keyboard":true,"sku":"LE-37984"},
+{"id":7,"brand":"Lenovo","model":"Yoga Slim 6","price":74990,"ram_gb":8,"storage_gb":1024,"weight_kg":1.86,"battery_hrs":15,"rating":4.1,"review_count":640,"review":"Solid build, fan gets loud","in_stock":"yes","cpu":"Intel Core i7-1255U","gpu":"Integrated","screen_in":"15.6 inch","refresh_hz":90,"os":"ChromeOS","ports":"3x USB-A, 1x USB-C, HDMI, SD, Ethernet","warranty_months":24,"release_year":2021,"seller":"Vijay Sales","discount_pct":18,"colour":"Silver","backlit_keyboard":null,"sku":"LE-45360"},
+{"id":8,"brand":"Lenovo","model":"LOQ 15","price":"₹69,900","ram_gb":8,"storage_gb":256,"weight_kg":1.85,"battery_hrs":15,"rating":4.6,"review_count":2210,"review":"Nice screen","in_stock":"yes","cpu":"AMD Ryzen 5 7520U","gpu":"Integrated","screen_in":15.6,"refresh_hz":60,"os":"Windows 11 Home","ports":"3x USB-A, 1x USB-C, HDMI, SD, Ethernet","warranty_months":12,"release_year":2022,"seller":"Reliance Digital","discount_pct":18,"colour":"Silver","backlit_keyboard":true,"sku":"LE-17850"},
+{"id":9,"brand":"Lenovo","model":"ThinkPad E14","price":58990,"ram_gb":8,"storage_gb":256,"weight_kg":1.79,"battery_hrs":7,"rating":4.5,"review_count":300,"review":"Trackpad is awful","in_stock":"in_stock","cpu":"Apple M1","gpu":"Apple 8-core","screen_in":14,"refresh_hz":144,"os":"macOS","ports":"1x USB-A, 2x USB-C, HDMI","warranty_months":24,"release_year":2024,"seller":"Reliance Digital","discount_pct":18,"colour":"Silver","backlit_keyboard":false,"sku":"LE-94373"},
+{"id":10,"brand":"ASUS","model":"Vivobook 15","price":45990,"ram_gb":8,"storage_gb":256,"weight_kg":2.05,"battery_hrs":null,"rating":4,"review_count":1320,"review":"Webcam is terrible for online classes","in_stock":"yes","cpu":"i5 12th gen","gpu":"Integrated","screen_in":15.6,"refresh_hz":90,"os":"Windows 11 Home","ports":"2x USB-A, 1x USB-C, HDMI, 3.5mm","warranty_months":12,"release_year":2024,"seller":"Amazon.in","discount_pct":0,"colour":"Silver","backlit_keyboard":true,"sku":"AS-61678"},
+{"id":11,"brand":"ASUS","model":"Vivobook 14","price":49990,"ram_gb":16,"storage_gb":1024,"weight_kg":1.32,"battery_hrs":6,"rating":4.6,"review_count":2210,"review":"Fine for notes and browsing","in_stock":"yes","cpu":"Intel Celeron N4500","gpu":"Integrated","screen_in":14,"refresh_hz":60,"os":"Windows 11 Home","ports":"3x USB-A, 1x USB-C, HDMI, SD, Ethernet","warranty_months":12,"release_year":2021,"seller":"Vijay Sales","discount_pct":5,"colour":"Grey","backlit_keyboard":false,"sku":"AS-19620"},
+{"id":12,"brand":"ASUS","model":"Zenbook 14","price":"Rs 64,990","ram_gb":8,"storage_gb":1024,"weight_kg":1.55,"battery_hrs":11,"rating":4.6,"review_count":1320,"review":"Good for students, screen is average","in_stock":"yes","cpu":"Intel Core i5-1235U","gpu":"Integrated","screen_in":14,"refresh_hz":120,"os":"ChromeOS","ports":"1x USB-A, 2x USB-C, HDMI","warranty_months":12,"release_year":2024,"seller":"Amazon.in","discount_pct":5,"colour":"Blue","backlit_keyboard":false,"sku":"AS-26675"},
+{"id":13,"brand":"ASUS","model":"TUF A15","price":49990,"ram_gb":8,"storage_gb":512,"weight_kg":1.89,"battery_hrs":15,"rating":3.8,"review_count":980,"review":"Lasts all day, pricey","in_stock":null,"cpu":"Intel Celeron N4500","gpu":"Integrated","screen_in":13.3,"refresh_hz":60,"os":"DOS (no OS)","ports":null,"warranty_months":12,"release_year":2022,"seller":"Amazon.in","discount_pct":0,"colour":"Blue","backlit_keyboard":true,"sku":"AS-34877"},
+{"id":14,"brand":"Acer","model":"Aspire Lite","price":"₹69,900","ram_gb":8,"storage_gb":1024,"weight_kg":1.66,"battery_hrs":15,"rating":3.8,"review_count":2210,"review":"Heavy but powerful","in_stock":"yes","cpu":"Intel Core i5-12450H","gpu":"Intel Iris Xe","screen_in":16,"refresh_hz":90,"os":"Windows 11 Pro","ports":"2x USB-A, HDMI","warranty_months":12,"release_year":2023,"seller":"Croma","discount_pct":0,"colour":"Silver","backlit_keyboard":true,"sku":"AC-77155"},
+{"id":15,"brand":"Acer","model":"Aspire 5","price":54990,"battery_hrs":9,"rating":4.4,"review_count":1320,"review":"Heavy but powerful","in_stock":"yes","specs":{"ram_gb":8,"storage_gb":512,"weight_kg":2.11},"cpu":"AMD Ryzen 5 5500U","gpu":"Intel Iris Xe","screen_in":16,"refresh_hz":144,"os":"Windows 11 Pro","ports":"2x USB-C (Thunderbolt), 3.5mm","warranty_months":24,"release_year":"2023-08","seller":"Flipkart","discount_pct":5,"colour":"Blue","backlit_keyboard":true,"sku":"AC-19014"},
+{"id":16,"brand":"Acer","model":"Swift Go 14","price":36490,"ram_gb":8,"storage_gb":256,"weight_kg":1.44,"battery_hrs":null,"rating":4.4,"review_count":41,"review":"Trackpad is awful","in_stock":"yes","cpu":"Intel Core i5-12450H","gpu":"Intel Iris Xe","screen_in":15.6,"refresh_hz":120,"os":"ChromeOS","ports":"2x USB-A, HDMI","warranty_months":36,"release_year":2021,"seller":"Amazon.in","discount_pct":0,"colour":"Silver","backlit_keyboard":null,"sku":"AC-12172"},
+{"id":17,"brand":"Dell","model":"Inspiron 14","price":84990,"ram_gb":16,"storage_gb":512,"weight_kg":1530,"battery_hrs":5,"rating":3.8,"review_count":5100,"review":"Keys feel great for long typing","in_stock":"yes","cpu":"Intel Core i5-1235U","gpu":"AMD Radeon","screen_in":15.6,"refresh_hz":90,"os":"Windows 11 Home","ports":"2x USB-A, 1x USB-C, HDMI, 3.5mm","warranty_months":12,"release_year":2022,"seller":"Amazon.in","discount_pct":5,"colour":"Blue","backlit_keyboard":null,"sku":"DE-27246"},
+{"id":18,"brand":"Dell","model":"Inspiron 15","price":58990,"ram_gb":16,"storage_gb":512,"weight_kg":2.25,"battery_hrs":5,"rating":4.2,"review_count":5100,"review":"Heavy but powerful","in_stock":"yes","cpu":"Intel Core i5-1235U","gpu":"NVIDIA RTX 3050 4GB","screen_in":"39.6 cm","refresh_hz":90,"os":"Windows 11 Home","ports":"2x USB-A, HDMI","warranty_months":36,"release_year":2022,"seller":"Vijay Sales","discount_pct":0,"colour":"Silver","backlit_keyboard":false,"sku":"DE-56854"},
+{"id":19,"brand":"Dell","model":"Vostro 3520","price":45990,"ram_gb":16,"storage_gb":1024,"weight_kg":1.36,"battery_hrs":11,"rating":3.8,"review_count":120,"review":"Touchscreen is handy for notes","in_stock":"yes","cpu":"AMD Ryzen 5 5500U","gpu":"Integrated","screen_in":14,"refresh_hz":120,"os":"ChromeOS","ports":"2x USB-A, 1x USB-C, HDMI, 3.5mm","warranty_months":24,"release_year":2021,"seller":"Brand store","discount_pct":5,"colour":"Grey","backlit_keyboard":true,"sku":"DE-19493"},
+{"id":20,"brand":"Apple","model":"MacBook Air M1","price":"₹49,990","ram_gb":8,"storage_gb":256,"weight_kg":1.61,"battery_hrs":5,"rating":3.8,"review_count":300,"review":"Runs hot while charging","in_stock":"no","cpu":"Apple M1","gpu":"Apple 8-core","screen_in":13.3,"refresh_hz":60,"os":"Mac OS","ports":"2x USB-C (Thunderbolt), 3.5mm","warranty_months":12,"release_year":2023,"seller":"Amazon.in","discount_pct":0,"colour":"Midnight","backlit_keyboard":false,"sku":"AP-20180"},
+{"id":21,"brand":"Apple","model":"MacBook Air M2","price":29990,"ram_gb":8,"storage_gb":256,"weight_kg":1.32,"battery_hrs":8,"rating":4.3,"review_count":300,"review":"","in_stock":null,"cpu":"Apple M2","gpu":"Apple 8-core","screen_in":15.6,"refresh_hz":120,"os":"macOS","ports":"2x USB-C (Thunderbolt), 3.5mm","warranty_months":24,"release_year":2023,"seller":"Vijay Sales","discount_pct":0,"colour":"Blue","backlit_keyboard":true,"sku":"AP-20512"},
+{"id":22,"brand":"Samsung","model":"Galaxy Book3","price":0,"ram_gb":16,"storage_gb":512,"weight_kg":1.75,"battery_hrs":6,"rating":4.5,"review_count":2210,"review":"Trackpad is awful","in_stock":"yes","cpu":"Intel Core i5-1235U","gpu":"Integrated","screen_in":15.6,"refresh_hz":90,"os":"ChromeOS","ports":"2x USB-C (Thunderbolt), 3.5mm","warranty_months":24,"release_year":2024,"seller":"Flipkart","discount_pct":null,"colour":"Black","backlit_keyboard":null,"sku":"SA-20981"},
+{"id":23,"brand":"Samsung","model":"Galaxy Book4","price":49990,"ram_gb":8,"storage_gb":256,"weight_kg":1.4,"battery_hrs":null,"rating":4.4,"review_count":2210,"review":"Solid build, fan gets loud","in_stock":"yes","cpu":"AMD Ryzen 5 7520U","gpu":"Integrated","screen_in":15.6,"refresh_hz":120,"os":"Windows 11 Home","ports":"3x USB-A, 1x USB-C, HDMI, SD, Ethernet","warranty_months":12,"release_year":2022,"seller":"Brand store","discount_pct":0,"colour":"Black","backlit_keyboard":null,"sku":"SA-96524"},
+{"id":24,"brand":"MSI","model":"Modern 14","price":54990,"battery_hrs":10,"rating":3.8,"review_count":5100,"review":"Good for students, screen is average","in_stock":"yes","specs":{"ram_gb":8,"storage_gb":512,"weight_kg":2.25},"cpu":"Intel Celeron N4500","gpu":"AMD Radeon","screen_in":14,"refresh_hz":60,"os":"Windows 11 Home","ports":"1x USB-A, 2x USB-C, HDMI","warranty_months":36,"release_year":2022,"seller":"Vijay Sales","discount_pct":0,"colour":"Grey","backlit_keyboard":null,"sku":"MS-67924"},
+{"id":25,"brand":"MSI","model":"Thin 15","price":74990,"ram_gb":16,"storage_gb":512,"weight_kg":2.28,"battery_hrs":6,"rating":4.4,"review_count":980,"review":"Speakers are tinny","in_stock":"no","cpu":"Intel Core i5-1235U","gpu":"Intel Iris Xe","screen_in":15.6,"refresh_hz":90,"os":"ChromeOS","ports":"2x USB-C (Thunderbolt), 3.5mm","warranty_months":12,"release_year":2023,"seller":"Reliance Digital","discount_pct":0,"colour":"Black","backlit_keyboard":true,"sku":"MS-86429"},
+{"id":26,"brand":"Infinix","model":"INBook Y1 Plus","price":"₹42,990","ram_gb":8,"storage_gb":512,"weight_kg":2.06,"battery_hrs":10,"rating":5,"review_count":2,"review":"Light and fast","in_stock":"yes","cpu":"AMD Ryzen 5 7520U","gpu":"Intel Iris Xe","screen_in":14,"refresh_hz":60,"os":"Windows 11 Pro","ports":"2x USB-C (Thunderbolt), 3.5mm","warranty_months":12,"release_year":2021,"seller":"Amazon.in","discount_pct":25,"colour":"Silver","backlit_keyboard":true,"sku":"IN-69067"},
+{"id":27,"brand":"Infinix","model":"INBook X1 Slim","price":84990,"ram_gb":16,"storage_gb":512,"weight_kg":1.46,"battery_hrs":15,"rating":4.1,"review_count":41,"review":"Good for students, screen is average","in_stock":"yes","cpu":"Intel Core i3-1215U","gpu":"AMD Radeon","screen_in":14,"refresh_hz":90,"os":"Windows 11 Pro","ports":"2x USB-A, HDMI","warranty_months":24,"release_year":2023,"seller":"Brand store","discount_pct":25,"colour":"Blue","backlit_keyboard":false,"sku":"IN-51988"},
+{"id":28,"brand":"Honor","model":"MagicBook X14","price":74990,"ram_gb":8,"storage_gb":1024,"weight_kg":1.52,"battery_hrs":10,"rating":4.1,"review_count":1320,"review":"Keys feel great for long typing","in_stock":"yes","cpu":null,"gpu":"Integrated","screen_in":15.6,"refresh_hz":120,"os":"Windows 11 Home","ports":"2x USB-C (Thunderbolt), 3.5mm","warranty_months":36,"release_year":2023,"seller":"Amazon.in","discount_pct":18,"colour":"Blue","backlit_keyboard":true,"sku":"HO-94015"},
+{"id":29,"brand":"Xiaomi","model":"NoteBook Pro","price":29990,"ram_gb":8,"storage_gb":256,"weight_kg":1490,"battery_hrs":8,"rating":4,"review_count":2210,"review":"Webcam is terrible for online classes","in_stock":"yes","cpu":"Intel Core i5-12450H","gpu":"NVIDIA RTX 2050 4GB","screen_in":15.6,"refresh_hz":60,"os":"Windows 11 Home","ports":"2x USB-C (Thunderbolt), 3.5mm","warranty_months":12,"release_year":2022,"seller":"Croma","discount_pct":18,"colour":"Silver","backlit_keyboard":false,"sku":"XI-24289"},
+{"id":30,"brand":"Realme","model":"Book Prime","price":99990,"battery_hrs":10,"rating":4.5,"review_count":120,"review":"Slow after a year","in_stock":"yes","specs":{"ram_gb":16,"storage_gb":256,"weight_kg":1.75},"cpu":"MediaTek Kompanio 520","gpu":"NVIDIA RTX 3050 4GB","screen_in":14,"refresh_hz":144,"os":"Windows 11 Home","ports":"1x USB-A, 2x USB-C, HDMI","warranty_months":24,"release_year":2023,"seller":"Reliance Digital","discount_pct":18,"colour":"Silver","backlit_keyboard":false,"sku":"RE-80103"},
+{"id":31,"brand":"Chuwi","model":"CoreBook X","price":99990,"ram_gb":16,"storage_gb":512,"weight_kg":1.75,"battery_hrs":null,"rating":4.1,"review_count":1320,"review":"Fine for notes and browsing","in_stock":"yes","cpu":"Intel Core i3-1215U","gpu":"Integrated","screen_in":14,"refresh_hz":60,"os":"DOS (no OS)","ports":"2x USB-C (Thunderbolt), 3.5mm","warranty_months":36,"release_year":2024,"seller":"Vijay Sales","discount_pct":12,"colour":"Silver","backlit_keyboard":false,"sku":"CH-39350"},
+{"id":32,"brand":"Avita","model":"Pura","price":"₹74,990","ram_gb":16,"storage_gb":1024,"weight_kg":1.67,"battery_hrs":6,"rating":4.4,"review_count":300,"review":"Lasts all day, pricey","in_stock":"yes","cpu":"Intel Core i5-1235U","gpu":"NVIDIA RTX 2050 4GB","screen_in":16,"refresh_hz":90,"os":"Windows 11 Home","ports":"3x USB-A, 1x USB-C, HDMI, SD, Ethernet","warranty_months":null,"release_year":2022,"seller":"Brand store","discount_pct":0,"colour":"Black","backlit_keyboard":null,"sku":"AV-84555"},
+{"id":33,"brand":"Zebronics","model":"ZEB-NBC 2S","price":24990,"ram_gb":8,"storage_gb":1024,"weight_kg":2.1,"battery_hrs":7,"rating":4.3,"review_count":2210,"review":"Keys feel great for long typing","in_stock":"yes","cpu":"MediaTek Kompanio 520","gpu":"NVIDIA RTX 3050 4GB","screen_in":15.6,"refresh_hz":60,"os":"ChromeOS","ports":"1x USB-A, 2x USB-C, HDMI","warranty_months":12,"release_year":2021,"seller":"Reliance Digital","discount_pct":0,"colour":"Black","backlit_keyboard":true,"sku":"ZE-50613"},
+{"id":34,"brand":"Primebook","model":"4G","price":32990,"ram_gb":16,"storage_gb":512,"weight_kg":1.27,"battery_hrs":6,"rating":4.2,"review_count":300,"review":"Boots slow, otherwise fine","in_stock":"unknown","cpu":"Intel Celeron N4500","gpu":"NVIDIA RTX 3050 4GB","screen_in":15.6,"refresh_hz":144,"os":"DOS (no OS)","ports":"2x USB-A, 1x USB-C, HDMI, 3.5mm","warranty_months":12,"release_year":2024,"seller":"Croma","discount_pct":0,"colour":"Black","backlit_keyboard":false,"sku":"PR-82129"},
+{"id":35,"brand":"HP","model":"15s (2023)","price":42990,"ram_gb":8,"storage_gb":1024,"weight_kg":1.28,"battery_hrs":8,"rating":4.5,"review_count":640,"review":"Keys feel great for long typing","in_stock":"yes","cpu":"AMD Ryzen 7 5800H","gpu":"AMD Radeon","screen_in":15.6,"refresh_hz":60,"os":"Windows 11 Home","ports":"2x USB-A, 1x USB-C, HDMI, 3.5mm","warranty_months":24,"release_year":2021,"seller":"Reliance Digital","discount_pct":12,"colour":"Grey","backlit_keyboard":null,"sku":"HP-28415"},
+{"id":36,"brand":"Lenovo","model":"IdeaPad Slim 3i","price":45990,"ram_gb":8,"storage_gb":256,"weight_kg":2.13,"battery_hrs":5,"rating":3.8,"review_count":1320,"review":"Keys feel great for long typing","in_stock":"yes","cpu":"AMD Ryzen 5 5500U","gpu":"Integrated","screen_in":13.3,"refresh_hz":144,"os":"Windows 11 Home","ports":"3x USB-A, 1x USB-C, HDMI, SD, Ethernet","warranty_months":24,"release_year":2024,"seller":"Brand store","discount_pct":0,"colour":"Silver","backlit_keyboard":false,"sku":"LE-79030"},
+{"id":37,"brand":"ASUS","model":"VivoBook 15","price":45990,"ram_gb":8,"storage_gb":256,"weight_kg":2.12,"battery_hrs":null,"rating":4,"review_count":5100,"review":"Webcam is terrible for online classes","in_stock":"yes","cpu":"Intel Core i7-1255U","gpu":"AMD Radeon","screen_in":16,"refresh_hz":120,"os":"ChromeOS","ports":"1x USB-A, 2x USB-C, HDMI","warranty_months":36,"release_year":2024,"seller":"Vijay Sales","discount_pct":5,"colour":"Grey","backlit_keyboard":null,"sku":"AS-59966"},
+{"id":38,"brand":"Dell","model":"Inspiron 14 2-in-1","price":"₹24,990","ram_gb":16,"storage_gb":512,"weight_kg":1.89,"battery_hrs":7,"rating":3.9,"review_count":2210,"review":"Webcam is terrible for online classes","in_stock":"yes","cpu":"Intel Celeron N4500","gpu":"Intel Iris Xe","screen_in":15.6,"refresh_hz":60,"os":"macOS","ports":"2x USB-A, HDMI","warranty_months":12,"release_year":2024,"seller":"Flipkart","discount_pct":0,"colour":"Black","backlit_keyboard":null,"sku":"DE-24978"},
+{"id":39,"brand":"Acer","model":"Aspire 3","price":69900,"ram_gb":8,"storage_gb":256,"weight_kg":1.59,"battery_hrs":15,"rating":4.5,"review_count":120,"review":"Runs hot while charging","in_stock":"yes","cpu":"Intel Core i7-1255U","gpu":"Integrated","screen_in":13.3,"refresh_hz":90,"os":"Windows 11 Home","ports":"2x USB-A, HDMI","warranty_months":12,"release_year":null,"seller":"Flipkart","discount_pct":12,"colour":"Blue","backlit_keyboard":true,"sku":"AC-74361"},
+{"id":40,"brand":"Lenovo","model":"V15","price":24990,"ram_gb":8,"storage_gb":512,"weight_kg":1.54,"battery_hrs":6,"rating":4.2,"review_count":5100,"review":"Good for students, screen is average","in_stock":"yes","cpu":"Intel Core i5-1235U","gpu":"Integrated","screen_in":14,"refresh_hz":120,"os":"Windows 11 Pro","ports":"3x USB-A, 1x USB-C, HDMI, SD, Ethernet","warranty_months":24,"release_year":2023,"seller":"Reliance Digital","discount_pct":10,"colour":"Black","backlit_keyboard":true,"sku":"LE-54522"}
+]
+  </script>
+
+  <script>
+    // ---------- 1. Small helpers ----------
+
+    // Turns "₹54,990", "Rs 64,990", "15.6 inch", "2023-08" into a number. Numbers pass through; null stays null.
+    function toNumber(value) {
+      if (typeof value === "number") return value;
+      if (typeof value !== "string") return null;
+      const match = value.replace(/,/g, "").match(/[\d.]+/); // drop commas, then grab the first number
+      return match ? Number(match[0]) : null;
+    }
+
+    // The data spells stock many ways ("yes", "Yes", "in_stock", "no", "unknown", null). We reduce it to three.
+    function cleanStock(value) {
+      const text = String(value).toLowerCase();
+      if (text === "yes" || text === "in_stock") return "in";
+      if (text === "no") return "out";
+      return "unknown"; // covers null and "unknown": we don't guess
+    }
+
+    function formatPrice(price) {
+      return "₹" + price.toLocaleString("en-IN"); // en-IN gives Indian grouping: 1,24,990
+    }
+
+    // A laptop with no price says "Price not available" instead of "₹0" or "₹null"
+    function priceText(laptop) {
+      return laptop.price === null ? "Price not available" : formatPrice(laptop.price);
+    }
+
+    // Shows "not listed" instead of the word "null" when the seller left a value out
+    function orNotListed(value, unit) {
+      return value === null ? "not listed" : value + (unit || "");
+    }
+
+    // Anything from the data that goes into the page passes through this, so stray < or & can't break the HTML.
+    function escapeHTML(text) {
+      return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    // ---------- 2. Spotting details that look wrong ----------
+
+    // Returns a list of reasons a row looks inconsistent. We never hide these laptops; we flag them.
+    function findInconsistencies(raw) {
+      const notes = [];
+      const cpu = raw.cpu || ""; // cpu can be null, so fall back to "" before using string methods
+      const gpu = raw.gpu || "";
+      const price = toNumber(raw.price);
+
+      if (raw.brand !== "Apple" && (cpu.startsWith("Apple") || raw.os === "macOS" || raw.os === "Mac OS")) {
+        notes.push("Apple chip or macOS on a non-Apple brand");
+      }
+      if (raw.brand === "Apple" && price > 0 && price < 40000) {
+        notes.push("Price is far below what a MacBook normally costs");
+      }
+      if (raw.os === "ChromeOS" && gpu.includes("NVIDIA")) {
+        notes.push("ChromeOS on gaming-class hardware");
+      }
+      if (gpu.includes("NVIDIA") && /Celeron|MediaTek/.test(cpu)) {
+        notes.push("Gaming graphics card with a very basic processor");
+      }
+      return notes;
+    }
+
+    // ---------- 3. normalize: one messy row from the seller's export in, one tidy object out ----------
+
+    function normalize(raw) {
+      const specs = raw.specs || {}; // 4 rows hide ram/storage/weight inside "specs"
+
+      let weightKg = raw.weight_kg ?? specs.weight_kg ?? null; // ?? means "use the next one only if this is null"
+      if (weightKg > 100) weightKg = weightKg / 1000; // 3 rows give grams (1850) instead of kg
+
+      let screenIn = toNumber(raw.screen_in);
+      if (typeof raw.screen_in === "string" && raw.screen_in.includes("cm")) {
+        screenIn = Math.round((screenIn / 2.54) * 10) / 10; // "39.6 cm" -> 15.6 inches
+      }
+
+      let warrantyMonths = toNumber(raw.warranty_months);
+      if (typeof raw.warranty_months === "string" && raw.warranty_months.includes("year")) {
+        warrantyMonths = warrantyMonths * 12; // "1 year" -> 12 months
+      }
+
+      const price = toNumber(raw.price);
+
+      return {
+        id: raw.id,
+        name: raw.brand + " " + raw.model,
+        brand: raw.brand,
+        price: price > 0 ? price : null, // a price of 0 means "unknown", not "free"
+        discountPct: raw.discount_pct, // only displayed; we can't tell if price already includes it, so never re-applied
+        ramGb: raw.ram_gb ?? specs.ram_gb ?? null,
+        storageGb: raw.storage_gb ?? specs.storage_gb ?? null,
+        weightKg: weightKg,
+        batteryHrs: raw.battery_hrs, // stays null when missing; the page says "not listed"
+        screenIn: screenIn,
+        cpu: raw.cpu, // shown exactly as the seller wrote it, even "i5 12th gen"
+        gpu: raw.gpu,
+        os: raw.os === "Mac OS" ? "macOS" : raw.os, // two spellings of the same thing
+        noOs: raw.os.startsWith("DOS"), // "DOS (no OS)" means the buyer must buy Windows separately
+        ports: raw.ports,
+        backlit: raw.backlit_keyboard, // true / false / null (unknown)
+        rating: raw.rating,
+        reviewCount: raw.review_count,
+        fewReviews: raw.review_count < 50, // a 5.0 from 2 people shouldn't outrank a 4.5 from 600
+        review: raw.review || null, // an empty string becomes null so the page can hide the line
+        stock: cleanStock(raw.in_stock),
+        warrantyMonths: warrantyMonths,
+        releaseYear: toNumber(raw.release_year), // "2023-08" -> 2023, null stays null
+        seller: raw.seller,
+        colour: raw.colour,
+        checkNotes: findInconsistencies(raw) // empty list = nothing looks wrong
+      };
+    }
+
+    // ---------- 4. Loading the data ----------
+
+    const app = document.getElementById("app");
+    const statusLine = document.getElementById("status");
+
+    // Reads the embedded JSON. If anything goes wrong we show a message instead of a blank page.
+    function loadLaptops() {
+      try {
+        const rawList = JSON.parse(document.getElementById("products-data").textContent);
+        return rawList.map(normalize);
+      } catch (error) {
+        app.innerHTML = '<p role="alert">Sorry, we could not load the laptop list. Please refresh the page.</p>';
+        return [];
+      }
+    }
+
+    // ---------- 5. What the buyer can choose ----------
+
+    const BUDGETS = [20000, 30000, 45000, 60000, 80000, 1000000]; // 1000000 stands for "any budget"
+    const USES = [
+      { id: "study", label: "School or college" },
+      { id: "office", label: "Office work" },
+      { id: "gaming", label: "Gaming or video editing" },
+      { id: "unsure", label: "Not sure" }
+    ];
+
+    const PAGE_SIZE = 5; // how many laptops show at first, and how many more each "Show more" adds
+
+    // Everything the page needs to remember about the buyer. Step 4 adds "compare".
+    const state = { budget: null, use: "unsure", shown: PAGE_SIZE };
+
+    const laptops = loadLaptops();
+    const questions = document.getElementById("questions");
+
+    // ---------- 6. Small display helpers ----------
+
+    function budgetLabel(budget) {
+      return budget >= 1000000 ? "Any budget" : "Up to " + formatPrice(budget);
+    }
+
+    function storageText(gb) {
+      if (gb === null) return "not listed";
+      return gb >= 1024 ? gb / 1024 + " TB" : gb + " GB"; // 1024 GB reads better as 1 TB
+    }
+
+    function yesNo(value) {
+      return value === null ? "not listed" : value ? "Yes" : "No"; // null means the seller didn't say
+    }
+
+    // One row of the "More details" list. The value is escaped because it comes from the data.
+    function detailRow(label, value) {
+      return "<dt>" + label + "</dt><dd>" + escapeHTML(value) + "</dd>";
+    }
+
+    // ---------- 7. The questions ----------
+
+    // One chip = a radio button plus a styled label
+    function chipHTML(name, value, label, isChecked) {
+      return '<label class="chip"><input type="radio" name="' + name + '" value="' + value + '"' +
+        (isChecked ? " checked" : "") + "><span>" + label + "</span></label>";
+    }
+
+    function renderQuestions() {
+      questions.innerHTML =
+        '<fieldset><legend>What is your budget?</legend><div class="chips">' + // .chips holds the flex row of chips
+        BUDGETS.map(budget => chipHTML("budget", budget, budgetLabel(budget), false)).join("") +
+        '</div></fieldset><fieldset><legend>What will you mostly use it for?</legend><div class="chips">' +
+        USES.map(use => chipHTML("use", use.id, use.label, use.id === state.use)).join("") +
+        "</div></fieldset>";
+    }
+
+    // ---------- 8. Fit rules: why a laptop suits this buyer ----------
+
+    // Each rule looks at ONE laptop and answers with:
+    //   true  -> a good reason: adds points and is shown under "Why it fits"
+    //   false -> a warning: may take points off and is shown under "Things to know"
+    //   null  -> nothing worth saying. Missing data ends up here too, so we never guess.
+
+    const lightRule = {
+      check(laptop) {
+        if (laptop.weightKg === null) return null;
+        if (laptop.weightKg <= 1.6) return true;
+        if (laptop.weightKg >= 2) return false;
+        return null; // in between: nothing worth saying
+      },
+      good(laptop) { return "Light to carry (" + laptop.weightKg + " kg)"; },
+      bad(laptop) { return "Heavy to carry around (" + laptop.weightKg + " kg)"; },
+      penalty: 1
+    };
+
+    const batteryRule = {
+      check(laptop) {
+        if (laptop.batteryHrs === null) return null; // "not listed" is already on the card
+        if (laptop.batteryHrs >= 8) return true;
+        if (laptop.batteryHrs < 6) return false;
+        return null;
+      },
+      good(laptop) { return "Battery lasts about " + laptop.batteryHrs + " hrs"; },
+      bad(laptop) { return "Short battery (about " + laptop.batteryHrs + " hrs)"; },
+      penalty: 1
+    };
+
+    const memoryRule = {
+      check(laptop) { return laptop.ramGb >= 16 ? true : null; }, // null >= 16 is false, so missing data says nothing
+      good(laptop) { return laptop.ramGb + " GB memory, smooth with many tabs and apps"; }
+    };
+
+    const storageRule = {
+      check(laptop) { return laptop.storageGb >= 512 ? true : null; },
+      good(laptop) { return "Plenty of room for files (" + storageText(laptop.storageGb) + ")"; }
+    };
+
+    const graphicsRule = {
+      check(laptop) { return (laptop.gpu || "").includes("NVIDIA"); }, // only NVIDIA is clearly a separate graphics card
+      good(laptop) { return "Has its own graphics card (" + laptop.gpu + ") for games and video"; },
+      bad() { return "No separate graphics card, so games and video editing will feel slow"; },
+      points: 3,
+      penalty: 3
+    };
+
+    const gamingMemoryRule = {
+      check(laptop) {
+        if (laptop.ramGb === null) return null;
+        return laptop.ramGb >= 16;
+      },
+      good(laptop) { return laptop.ramGb + " GB memory, enough for games and editing"; },
+      bad(laptop) { return "Only " + laptop.ramGb + " GB memory, tight for games and video editing"; },
+      penalty: 1
+    };
+
+    // Rules that matter for one kind of buyer
+    const USE_RULES = {
+      study: [lightRule, batteryRule],
+      office: [memoryRule, storageRule, batteryRule],
+      gaming: [graphicsRule, gamingMemoryRule],
+      unsure: [lightRule, batteryRule, memoryRule]
+    };
+
+    // Rules that apply to everyone
+    const BASE_RULES = [
+      {
+        check(laptop) { return !laptop.fewReviews && laptop.rating >= 4.2 ? true : null; },
+        good(laptop) { return "Buyers rate it well (★" + laptop.rating + " from " + laptop.reviewCount + " reviews)"; }
+      },
+      {
+        check(laptop) { return !laptop.fewReviews && laptop.rating < 4 ? false : null; },
+        bad(laptop) { return "Buyers rate it lower than most (★" + laptop.rating + ")"; },
+        penalty: 1
+      },
+      {
+        check(laptop) { return laptop.fewReviews ? false : null; },
+        bad(laptop) { return "Only " + laptop.reviewCount + " reviews, so the rating is not reliable"; }
+      },
+      {
+        check(laptop) { return laptop.warrantyMonths >= 24 ? true : null; },
+        good(laptop) { return laptop.warrantyMonths / 12 + " years of warranty"; }
+      },
+      {
+        check(laptop) { return laptop.noOs ? false : null; },
+        bad() { return "No Windows included: you will need to buy it separately"; },
+        penalty: 2
+      },
+      {
+        check(laptop) { return laptop.os === "ChromeOS" ? false : null; },
+        bad() { return "Runs Chrome OS: good for the web and Google apps, but it can't run Windows programs"; },
+        penalty: 1
+      },
+      {
+        check(laptop) { return laptop.checkNotes.length > 0 ? false : null; },
+        bad() { return "Details look inconsistent: verify before buying"; }
+      },
+      {
+        check(laptop) { return laptop.stock === "out" ? false : null; },
+        bad() { return "Out of stock right now"; }
+      },
+      {
+        check(laptop) { return laptop.stock === "unknown" ? false : null; },
+        bad() { return "Check that it is in stock before you decide"; }
+      }
+    ];
+
+    // Runs every rule for this buyer and collects the score, the reasons and the warnings
+    function scoreLaptop(laptop, useId) {
+      let score = 0;
+      const reasons = [];
+      const cautions = [];
+      for (const rule of [...USE_RULES[useId], ...BASE_RULES]) { // use-specific rules first, so their reasons come first
+        const answer = rule.check(laptop);
+        if (answer === true) {
+          score += rule.points || 1;
+          reasons.push(rule.good(laptop));
+        } else if (answer === false) {
+          score -= rule.penalty || 0;
+          cautions.push(rule.bad(laptop));
+        }
+      }
+      return { score, reasons, cautions };
+    }
+
+    // ---------- 9. The results ----------
+
+    // Out-of-stock laptops always go to the bottom
+    function stockRank(laptop) {
+      return laptop.stock === "out" ? 1 : 0;
+    }
+
+    // Flagged laptops and laptops with very few reviews always rank below every clean one
+    function isDoubtful(laptop) {
+      return laptop.checkNotes.length > 0 || laptop.fewReviews;
+    }
+
+    // Affordable laptops only (no-price ones are never included), best fit first.
+    // Order: in stock first, then trustworthy first, then higher fit score, then cheaper.
+    function getResults() {
+      return laptops
+        .filter(laptop => laptop.price !== null && laptop.price <= state.budget)
+        .map(laptop => ({ laptop: laptop, fit: scoreLaptop(laptop, state.use) }))
+        .sort((a, b) =>
+          stockRank(a.laptop) - stockRank(b.laptop) ||
+          isDoubtful(a.laptop) - isDoubtful(b.laptop) || // true counts as 1, false as 0
+          b.fit.score - a.fit.score ||
+          a.laptop.price - b.laptop.price);
+    }
+
+    function rankingText() {
+      if (state.use === "unsure") return "best all-rounders first";
+      const use = USES.find(item => item.id === state.use);
+      return "best fit for " + use.label.toLowerCase() + " first";
+    }
+
+    function cardHTML(result, isBest) {
+      const laptop = result.laptop;
+
+      // One plain line each. Everything in them comes from this laptop's own data.
+      const why = result.fit.reasons.length > 0
+        ? result.fit.reasons.slice(0, 3).join(" · ") // three reasons at most, so the line stays short
+        : "Nothing stands out for this use, but it fits your budget.";
+      // "Things to know" only exists when there is at least one warning
+      const thingsToKnow = result.fit.cautions.length > 0
+        ? '<p class="note warning"><strong>Things to know:</strong> ⚠ ' + escapeHTML(result.fit.cautions.join(" · ")) + "</p>"
+        : "";
+
+      // The discount is only displayed, never subtracted: we don't know if the price already includes it
+      const discount = laptop.discountPct > 0
+        ? ' <span class="muted">(seller lists ' + laptop.discountPct + "% off)</span>"
+        : "";
+
+      return `
+        <li class="laptop-card${isBest ? " best-card" : ""}" tabindex="-1">
+          ${isBest ? '<p class="best">Best match</p>' : ""}
+          <h3>${escapeHTML(laptop.name)}</h3>
+          <p class="price">${priceText(laptop)}${discount}</p>
+          <p class="note good"><strong>Why it fits:</strong> ${escapeHTML(why)}</p>
+          ${thingsToKnow}
+          <details>
+            <summary>More details</summary>
+            <ul class="facts">
+              <li>Weight: ${orNotListed(laptop.weightKg, " kg")}</li>
+              <li>Battery: ${orNotListed(laptop.batteryHrs, " hrs")}</li>
+              <li>Screen: ${orNotListed(laptop.screenIn, " inch")}</li>
+              <li>Memory: ${orNotListed(laptop.ramGb, " GB")}</li>
+              <li>Storage: ${storageText(laptop.storageGb)}</li>
+            </ul>
+            ${laptop.review ? '<p class="review">What buyers say: “' + escapeHTML(laptop.review) + "”</p>" : ""}
+            <dl>
+              ${detailRow("Buyer rating", "★ " + laptop.rating + " from " + laptop.reviewCount + " reviews")}
+              ${detailRow("Processor (CPU)", orNotListed(laptop.cpu))}
+              ${detailRow("Graphics", orNotListed(laptop.gpu))}
+              ${detailRow("Operating system", orNotListed(laptop.os))}
+              ${detailRow("Ports", orNotListed(laptop.ports))}
+              ${detailRow("Backlit keyboard", yesNo(laptop.backlit))}
+              ${detailRow("Warranty", orNotListed(laptop.warrantyMonths, " months"))}
+              ${detailRow("Released", orNotListed(laptop.releaseYear))}
+              ${detailRow("Sold by", orNotListed(laptop.seller))}
+            </dl>
+          </details>
+        </li>`;
+    }
+
+    // Laptops with no price can't be compared on cost, so they are never ranked; we still show they exist
+    function unpricedNote() {
+      const unpriced = laptops.filter(laptop => laptop.price === null);
+      if (unpriced.length === 0) return "";
+      return "<details><summary>Not ranked: price not available (" + unpriced.length + ")</summary><ul>" +
+        unpriced.map(laptop => "<li>" + escapeHTML(laptop.name) + ": Price not available</li>").join("") +
+        "</ul></details>";
+    }
+
+    // ---------- 10. The three screens: start, no results, results ----------
+
+    function showStart() {
+      statusLine.textContent = "";
+      app.innerHTML = '<p class="message">Pick a budget above to see the laptops you can afford.</p>';
+    }
+
+    function showNoResults() {
+      // The cheapest priced laptop tells us the smallest budget that would show something
+      const cheapest = Math.min(...laptops.filter(laptop => laptop.price !== null).map(laptop => laptop.price));
+      const nextBudget = BUDGETS.find(budget => budget >= cheapest);
+      statusLine.textContent = "No laptops found.";
+      app.innerHTML =
+        '<div class="message"><p>Nothing is listed for “' + budgetLabel(state.budget) + "”. The cheapest laptop is " +
+        formatPrice(cheapest) + '.</p><button type="button" data-budget="' + nextBudget + '">Try ' +
+        budgetLabel(nextBudget).toLowerCase() + "</button></div>" + unpricedNote();
+    }
+
+    function showResults(results) {
+      const visible = results.slice(0, state.shown); // only the first few; "Show more" raises state.shown
+      const remaining = results.length - visible.length;
+      statusLine.textContent = "Showing " + visible.length + " of " + results.length + " laptops (" +
+        budgetLabel(state.budget) + "), " + rankingText() + ".";
+
+      app.innerHTML =
+        '<ul class="results">' +
+        visible.map((result, index) => {
+          // "Best match" only goes on the first card, and only if it is in stock, not doubtful, and has at least one real reason
+          const isBest = index === 0 && !isDoubtful(result.laptop) && result.laptop.stock !== "out" && result.fit.reasons.length > 0;
+          return cardHTML(result, isBest);
+        }).join("") +
+        "</ul>" +
+        (remaining > 0 ? '<button type="button" class="more" data-more>Show more (' + remaining + " left)</button>" : "") +
+        unpricedNote();
+    }
+
+    // Called after every change: look at the state, then draw the matching screen
+    function update() {
+      if (state.budget === null) {
+        showStart();
+      } else {
+        const results = getResults();
+        if (results.length === 0) {
+          showNoResults();
+        } else {
+          showResults(results);
+        }
+      }
+    }
+
+    // ---------- 11. Listening for the buyer ----------
+
+    // "change" fires when any chip is picked; we copy the picked values into state, then redraw
+    questions.addEventListener("change", () => {
+      const budgetValue = questions.elements.budget.value; // "" until a budget chip is picked
+      state.budget = budgetValue === "" ? null : Number(budgetValue);
+      state.use = questions.elements.use.value;
+      state.shown = PAGE_SIZE; // a new choice starts again from the top 5
+      update();
+    });
+
+    // One click listener for the whole results area (event delegation): handles "Show more" and "Try ..."
+    app.addEventListener("click", event => {
+      if (event.target.closest("[data-more]")) {
+        const alreadyShown = state.shown;
+        state.shown += PAGE_SIZE;
+        update();
+        app.querySelectorAll(".laptop-card")[alreadyShown].focus(); // move focus to the first new card so keyboard users don't lose their place
+        return;
+      }
+
+      const button = event.target.closest("[data-budget]");
+      if (!button) return;
+      state.budget = Number(button.dataset.budget);
+      state.shown = PAGE_SIZE;
+      questions.elements.budget.value = String(state.budget); // ticks the matching chip
+      update();
+    });
+
+    // ---------- 12. Start ----------
+
+    if (laptops.length > 0) { // if loading failed, loadLaptops() already showed the error message
+      renderQuestions();
+      update();
+    }
+  </script>
+</body>
+</html>
