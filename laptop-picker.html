@@ -8,7 +8,7 @@
   <style>
     /* Mobile first: the base styles are for a phone (one column, filters on top).
        The single media query at the bottom of this block switches to two columns on wide screens. */
-    body { font-family: system-ui, sans-serif; margin: 0; padding: 1rem; color: #1a1a1a; background: #f6f7f9; line-height: 1.45; }
+    body { font-family: system-ui, sans-serif; margin: 0; padding: 1rem 1rem 8rem; color: #1a1a1a; background: #f6f7f9; line-height: 1.45; }
     main { max-width: 40rem; margin: 0 auto; }
     h1 { font-size: 1.5rem; margin: 0 0 1rem; }
 
@@ -47,6 +47,26 @@
     button { min-height: 44px; padding: 0 1rem; border: 0; border-radius: 24px; background: #1d4ed8; color: white; font-size: 1rem; cursor: pointer; }
     button:focus-visible, summary:focus-visible { outline: 3px solid #111; outline-offset: 2px; }
 
+    /* Compare: the checkbox on each card, the sticky bar, and the comparison table */
+    .compare-pick { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 44px; font-weight: 600; cursor: pointer; }
+    .compare-pick input { width: 20px; height: 20px; }
+    .compare-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.4rem 1rem; padding: 0.6rem 1rem; background: white; border-top: 3px solid #1d4ed8; box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.15); }
+    .compare-bar[hidden] { display: none; } /* otherwise "display: flex" above would beat the hidden attribute */
+    .compare-bar p { margin: 0; font-weight: 600; }
+    .compare-bar .notice { flex-basis: 100%; text-align: center; padding: 0.3rem 0.6rem; border-radius: 0.4rem; background: #fef3c7; color: #78350f; }
+    button.secondary { background: white; color: #1d4ed8; border: 2px solid #1d4ed8; }
+    button.link { background: none; color: #1d4ed8; text-decoration: underline; padding: 0 0.5rem; }
+    .compare h2 { font-size: 1.1rem; margin: 0.75rem 0; }
+    .compare table { width: 100%; table-layout: fixed; border-collapse: collapse; background: white; border-radius: 0.6rem; } /* fixed layout makes the columns share the width, so a phone never scrolls sideways */
+    .compare th, .compare td { padding: 0.4rem; text-align: left; vertical-align: top; border-bottom: 1px solid #e5e7eb; font-size: 0.8rem; overflow-wrap: anywhere; }
+    .compare thead th:first-child { width: 22%; }
+    .compare tbody th { color: #4b5563; }
+    .compare td.winner { background: #dcfce7; color: #064e3b; font-weight: 700; }
+    .tag { display: block; margin-top: 0.15rem; font-size: 0.7rem; color: #065f46; }
+    .clear-pick { background: white; border-left: 6px solid #065f46; border-radius: 0.4rem; padding: 0.6rem 0.8rem; margin: 1rem 0 0; }
+    .picks { padding-left: 1.2rem; }
+    .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
     /* Page layout: one column by default, so on a phone the filters sit on top of the results */
     .layout { display: grid; gap: 1rem; }
 
@@ -71,6 +91,9 @@
       </div>
     </div>
   </main>
+
+  <!-- Sticky bar at the bottom: appears once a laptop is ticked for comparing (drawn by renderCompareBar) -->
+  <div id="compare-bar" class="compare-bar" role="region" aria-label="Compare laptops" hidden></div>
 
   <!-- The seller's export, embedded as-is (one laptop per line). type="application/json" stops the browser running it as code. -->
   <script type="application/json" id="products-data">
@@ -258,11 +281,14 @@
 
     const PAGE_SIZE = 5; // how many laptops show at first, and how many more each "Show more" adds
 
-    // Everything the page needs to remember about the buyer. Step 4 adds "compare".
-    const state = { budget: null, use: "unsure", shown: PAGE_SIZE };
+    // Everything the page needs to remember about the buyer.
+    // compare = ids of the (up to 3) laptops ticked for comparing; comparing = true while the comparison is on screen;
+    // compareNotice = a short message when a 4th laptop is refused
+    const state = { budget: null, use: "unsure", shown: PAGE_SIZE, compare: [], comparing: false, compareNotice: "" };
 
     const laptops = loadLaptops();
     const questions = document.getElementById("questions");
+    const compareBar = document.getElementById("compare-bar");
 
     // ---------- 6. Small display helpers ----------
 
@@ -484,6 +510,9 @@
           <p class="price">${priceText(laptop)}${discount}</p>
           <p class="note good"><strong>Why it fits:</strong> ${escapeHTML(why)}</p>
           ${thingsToKnow}
+          <label class="compare-pick">
+            <input type="checkbox" data-compare="${laptop.id}" aria-label="Compare ${escapeHTML(laptop.name)}"> Compare
+          </label>
           <details>
             <summary>More details</summary>
             <ul class="facts">
@@ -518,7 +547,153 @@
         "</ul></details>";
     }
 
-    // ---------- 10. The three screens: start, no results, results ----------
+    // ---------- 10. Comparing laptops (up to 3) ----------
+
+    const MAX_COMPARE = 3;
+    let scrollBeforeCompare = 0; // where the list was scrolled to, so "Back to list" can return there
+
+    // Memory and storage in plain words, for buyers who don't know what "8 GB" means
+    function memoryWords(gb) {
+      if (gb === null) return "Not listed";
+      if (gb >= 16) return gb + " GB: smooth with many apps";
+      if (gb >= 8) return gb + " GB: fine for everyday use";
+      return gb + " GB: limited";
+    }
+
+    function storageWords(gb) {
+      if (gb === null) return "Not listed";
+      if (gb >= 1024) return storageText(gb) + ": lots of room";
+      if (gb >= 512) return storageText(gb) + ": roomy";
+      return storageText(gb) + ": basic, fills up with photos";
+    }
+
+    function windowsWords(laptop) {
+      if (laptop.os.startsWith("Windows")) return "Yes (" + laptop.os + ")";
+      if (laptop.noOs) return "No: you must buy Windows yourself";
+      return "No: it runs " + laptop.os + " instead";
+    }
+
+    // One entry per table row. value() is the text shown. Rows that can have a winner also have:
+    //   number() = the number to compare (null = missing or not trustworthy, so it can never win)
+    //   best     = "low" or "high" (which end wins)   tag = the green label   need = used in the "Pick the ..." line
+    const COMPARE_ROWS = [
+      { label: "Price", value: l => priceText(l), number: l => l.price, best: "low",
+        tag: "Lowest price", need: "price matters most" },
+      { label: "Weight", value: l => orNotListed(l.weightKg, " kg"), number: l => l.weightKg, best: "low",
+        tag: "Lightest", need: "you want the lightest to carry" },
+      { label: "Battery", value: l => l.batteryHrs === null ? "Not listed" : l.batteryHrs + " hrs", number: l => l.batteryHrs, best: "high",
+        tag: "Lasts longest", need: "battery life matters most" },
+      { label: "Rating", value: l => "★ " + l.rating + " (" + l.reviewCount + " reviews)" + (l.fewReviews ? "\nFew reviews" : ""),
+        number: l => l.fewReviews ? null : l.rating, best: "high", // a rating from very few people can't win
+        tag: "Best rated", need: "you want the best-rated" },
+      { label: "Memory", value: l => memoryWords(l.ramGb), number: l => l.ramGb, best: "high",
+        tag: "Most memory", need: "you want the most memory" },
+      { label: "Storage", value: l => storageWords(l.storageGb), number: l => l.storageGb, best: "high",
+        tag: "Most storage", need: "you want the most storage" },
+      { label: "Windows included?", value: l => windowsWords(l) },
+      { label: "Warnings", value: (l, fit) => fit.cautions.length > 0 ? "⚠ " + fit.cautions.join("\n⚠ ") : "None" }
+    ];
+
+    // THE winner function. Gets one number per laptop (null = can't win) and returns the position of the single winner,
+    // or null if nobody wins. Nobody wins when fewer than 2 laptops have a number (nothing to compare) or when the best is tied.
+    function rowWinner(numbers, best) {
+      const usable = numbers.filter(number => number !== null);
+      if (usable.length < 2) return null;
+      const top = best === "high" ? Math.max(...usable) : Math.min(...usable);
+      if (usable.filter(number => number === top).length > 1) return null;
+      return numbers.indexOf(top);
+    }
+
+    // Joins ["a", "b", "c"] into "a, b and c"
+    function joinWords(list) {
+      if (list.length <= 1) return list.join("");
+      return list.slice(0, -1).join(", ") + " and " + list[list.length - 1];
+    }
+
+    // One cell of text. Text from the data is escaped; "\n" becomes a line break.
+    function cellText(text) {
+      return escapeHTML(text).replace(/\n/g, "<br>");
+    }
+
+    function showCompare() {
+      const picked = state.compare.map(id => {
+        const laptop = laptops.find(item => item.id === id);
+        return { laptop: laptop, fit: scoreLaptop(laptop, state.use) };
+      });
+
+      // For each row: the position of the winning laptop, or null (rows without numbers never have one)
+      const winners = COMPARE_ROWS.map(row =>
+        row.number ? rowWinner(picked.map(item => row.number(item.laptop)), row.best) : null);
+
+      const headings = picked.map(item => '<th scope="col">' + escapeHTML(item.laptop.name) + "</th>").join("");
+      const rows = COMPARE_ROWS.map((row, rowIndex) =>
+        '<tr><th scope="row">' + row.label + "</th>" +
+        picked.map((item, laptopIndex) => {
+          const isWinner = winners[rowIndex] === laptopIndex;
+          return "<td" + (isWinner ? ' class="winner"' : "") + ">" + cellText(row.value(item.laptop, item.fit)) +
+            (isWinner ? '<span class="tag">' + row.tag + "</span>" : "") + "</td>";
+        }).join("") + "</tr>"
+      ).join("");
+
+      // For each laptop, the "need" phrases of the rows it wins
+      const wins = picked.map(() => []);
+      winners.forEach((winner, rowIndex) => {
+        if (winner !== null) wins[winner].push(COMPARE_ROWS[rowIndex].need);
+      });
+      const decidedRows = winners.filter(winner => winner !== null).length;
+      const mostWins = Math.max(...wins.map(list => list.length));
+
+      // If one laptop wins all rows but at most one, say so (needs at least 4 decided rows to mean something)
+      let clearPick = "";
+      if (decidedRows >= 4 && mostWins >= decidedRows - 1) {
+        const top = picked[wins.findIndex(list => list.length === mostWins)];
+        clearPick = '<p class="clear-pick"><strong>' + escapeHTML(top.laptop.name) + " wins almost every row.</strong>" +
+          (top.fit.cautions.length > 0 ? " Read its warnings before you decide." : "") + "</p>";
+      }
+
+      const pickLines = picked.map((item, laptopIndex) => {
+        const name = escapeHTML(item.laptop.name);
+        return "<li>" + (wins[laptopIndex].length > 0
+          ? "Pick the " + name + " if " + joinWords(wins[laptopIndex]) + "."
+          : "The " + name + " does not come first in any row.") + "</li>";
+      }).join("");
+
+      statusLine.textContent = "Comparing " + picked.length + " laptops.";
+      app.innerHTML =
+        '<section class="compare" aria-labelledby="compare-title">' +
+        '<button type="button" class="secondary" data-back>← Back to list</button>' +
+        '<h2 id="compare-title" tabindex="-1">Comparing ' + picked.length + " laptops</h2>" +
+        '<table><caption class="visually-hidden">Side-by-side comparison</caption>' +
+        '<thead><tr><th scope="col"><span class="visually-hidden">Feature</span></th>' + headings + "</tr></thead>" +
+        "<tbody>" + rows + "</tbody></table>" +
+        clearPick + '<ul class="picks">' + pickLines + "</ul></section>";
+
+      app.querySelector(".compare").scrollIntoView(); // on a phone this skips past the filters, straight to the table
+      document.getElementById("compare-title").focus({ preventScroll: true }); // so keyboard and screen-reader users land on the comparison
+    }
+
+    // Keeps the checkboxes in step with state.compare (also puts a refused 4th tick back to unticked)
+    function syncCompareBoxes() {
+      for (const box of app.querySelectorAll("[data-compare]")) {
+        box.checked = state.compare.includes(Number(box.dataset.compare));
+      }
+    }
+
+    // The sticky bar at the bottom of the screen
+    function renderCompareBar() {
+      if (state.compare.length === 0 || state.comparing) {
+        compareBar.hidden = true;
+        return;
+      }
+      compareBar.hidden = false;
+      const notice = state.compareNotice ? '<p class="notice" role="alert">' + state.compareNotice + "</p>" : "";
+      compareBar.innerHTML = state.compare.length === 1
+        ? notice + "<p>Pick one more to compare</p>"
+        : notice + '<button type="button" data-compare-go>Compare ' + state.compare.length + ' laptops</button>' +
+          '<button type="button" class="link" data-compare-clear>Clear</button>';
+    }
+
+    // ---------- 11. The three screens: start, no results, results ----------
 
     function showStart() {
       statusLine.textContent = "";
@@ -556,7 +731,9 @@
 
     // Called after every change: look at the state, then draw the matching screen
     function update() {
-      if (state.budget === null) {
+      if (state.comparing && state.compare.length >= 2) {
+        showCompare();
+      } else if (state.budget === null) {
         showStart();
       } else {
         const results = getResults();
@@ -566,9 +743,11 @@
           showResults(results);
         }
       }
+      syncCompareBoxes(); // the ticks survive every redraw because they live in state.compare
+      renderCompareBar();
     }
 
-    // ---------- 11. Listening for the buyer ----------
+    // ---------- 12. Listening for the buyer ----------
 
     // "change" fires when any chip is picked; we copy the picked values into state, then redraw
     questions.addEventListener("change", () => {
@@ -576,11 +755,22 @@
       state.budget = budgetValue === "" ? null : Number(budgetValue);
       state.use = questions.elements.use.value;
       state.shown = PAGE_SIZE; // a new choice starts again from the top 5
+      state.comparing = false; // changing a filter takes you back to the list (your ticks stay)
+      state.compareNotice = "";
       update();
     });
 
-    // One click listener for the whole results area (event delegation): handles "Show more" and "Try ..."
+    // One click listener for the whole results area (event delegation): handles "Back to list", "Show more" and "Try ..."
     app.addEventListener("click", event => {
+      if (event.target.closest("[data-back]")) {
+        state.comparing = false; // filters, "Show more" count and ticks are all still in state, so the list comes back as it was
+        update();
+        window.scrollTo(0, scrollBeforeCompare);
+        const goButton = compareBar.querySelector("[data-compare-go]");
+        if (goButton) goButton.focus({ preventScroll: true }); // put keyboard focus back near where it was
+        return;
+      }
+
       if (event.target.closest("[data-more]")) {
         const alreadyShown = state.shown;
         state.shown += PAGE_SIZE;
@@ -597,7 +787,37 @@
       update();
     });
 
-    // ---------- 12. Start ----------
+    // Ticking or unticking a "Compare" checkbox
+    app.addEventListener("change", event => {
+      const box = event.target.closest("[data-compare]");
+      if (!box) return;
+      const id = Number(box.dataset.compare);
+      state.compareNotice = "";
+      if (!box.checked) {
+        state.compare = state.compare.filter(pickedId => pickedId !== id);
+      } else if (state.compare.length >= MAX_COMPARE) {
+        state.compareNotice = "You can compare up to 3. Untick one first."; // the 4th tick is refused
+      } else {
+        state.compare.push(id);
+      }
+      syncCompareBoxes(); // un-ticks the box again if the tick was refused
+      renderCompareBar();
+    });
+
+    // The sticky bar: "Compare N laptops" and "Clear"
+    compareBar.addEventListener("click", event => {
+      if (event.target.closest("[data-compare-go]")) {
+        scrollBeforeCompare = window.scrollY; // remember the scroll position for "Back to list"
+        state.comparing = true;
+        update();
+      } else if (event.target.closest("[data-compare-clear]")) {
+        state.compare = [];
+        state.compareNotice = "";
+        update();
+      }
+    });
+
+    // ---------- 13. Start ----------
 
     if (laptops.length > 0) { // if loading failed, loadLaptops() already showed the error message
       renderQuestions();
